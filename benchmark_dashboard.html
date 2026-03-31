@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Benchmark: Ghost Balancer vs Round Robin</title>
+<style>
+:root {
+  --bg: #0e0e11; --bg2: #17171c; --bg3: #1f1f26; --bg4: #252530;
+  --border: rgba(255,255,255,0.07);
+  --text: #e2e0d8; --muted: #6a6865; --muted2: #9a9894;
+  --ghost: #378ADD; --ghost2: #85B7EB; --ghost-bg: rgba(55,138,221,0.1);
+  --rr: #7F77DD; --rr2: #AFA9EC; --rr-bg: rgba(127,119,221,0.1);
+  --danger: #D85A30; --success: #1D9E75; --warn: #BA7517;
+  --mono: 'JetBrains Mono','Fira Code','Cascadia Code',monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 13px; padding: 20px; min-height: 100vh; }
+.header { margin-bottom: 20px; }
+.header h1 { font-size: 16px; font-weight: 500; letter-spacing: .04em; }
+.header p  { font-size: 11px; color: var(--muted); margin-top: 4px; }
+.legend { display: flex; gap: 16px; margin-top: 8px; }
+.leg { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted2); }
+.leg-dot { width: 10px; height: 10px; border-radius: 2px; }
+
+/* Summary cards */
+.summary { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-bottom: 18px; }
+.scard { background: var(--bg2); border: 0.5px solid var(--border); border-radius: 10px; padding: 13px 15px; }
+.scard-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 8px; }
+.scard-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
+.scard-name { font-size: 10px; }
+.scard-val  { font-size: 18px; font-weight: 500; }
+.scard-delta { font-size: 10px; padding: 2px 7px; border-radius: 20px; margin-top: 4px; display: inline-block; }
+.better { background: rgba(29,158,117,.15); color: #5DCAA5; }
+.worse  { background: rgba(216,90,48,.15);  color: #F0997B; }
+.neutral{ background: rgba(186,117,23,.15); color: #EF9F27; }
+
+/* Section */
+.section-title { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 8px; }
+
+/* Phase grid */
+.phase-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-bottom: 18px; }
+.pcard { background: var(--bg2); border: 0.5px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.pcard-title { font-size: 10px; font-weight: 500; margin-bottom: 10px; }
+.ph1 { color: #5DCAA5; } .ph2 { color: #F0997B; } .ph3 { color: #97C459; }
+.metric-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.metric-label { font-size: 10px; color: var(--muted); }
+.metric-vals  { display: flex; gap: 10px; }
+.mv { font-size: 11px; font-weight: 500; }
+.mv.ghost { color: var(--ghost2); }
+.mv.rr    { color: var(--rr2); }
+
+/* Bar chart */
+.bar-section { margin-bottom: 18px; }
+.bar-group { margin-bottom: 12px; }
+.bar-label { font-size: 11px; color: var(--muted2); margin-bottom: 5px; }
+.bar-pair { display: flex; flex-direction: column; gap: 3px; }
+.bar-row { display: flex; align-items: center; gap: 8px; }
+.bar-name { font-size: 10px; width: 46px; flex-shrink: 0; }
+.bar-name.ghost { color: var(--ghost2); }
+.bar-name.rr    { color: var(--rr2); }
+.bar-outer { flex: 1; height: 16px; background: var(--bg3); border-radius: 3px; overflow: hidden; }
+.bar-inner { height: 100%; border-radius: 3px; display: flex; align-items: center; padding-left: 6px; transition: width .8s cubic-bezier(.4,0,.2,1); }
+.bar-val { font-size: 9px; font-weight: 500; color: rgba(255,255,255,.85); white-space: nowrap; }
+
+/* Region table */
+.rtable { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+.rtable th { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; padding: 6px 10px; text-align: right; border-bottom: 0.5px solid var(--border); }
+.rtable th:first-child { text-align: left; }
+.rtable td { font-size: 11px; padding: 7px 10px; text-align: right; border-bottom: 0.5px solid var(--border); }
+.rtable td:first-child { text-align: left; }
+.rtable tr:last-child td { border-bottom: none; }
+.rtable .ghost-row { color: var(--ghost2); }
+.rtable .rr-row    { color: var(--rr2); }
+.rtable .region-cell { color: var(--muted2); font-size: 10px; }
+.win { color: #5DCAA5; font-weight: 500; }
+.lose{ color: #F0997B; }
+
+/* Chart */
+.chart-wrap { position: relative; height: 220px; margin-bottom: 18px; }
+canvas { width: 100% !important; height: 100% !important; }
+
+/* Controls */
+.controls { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.btn { font-size: 11px; font-family: var(--mono); padding: 5px 12px; border: 0.5px solid var(--border); border-radius: 6px; background: var(--bg2); color: var(--text); cursor: pointer; }
+.btn:hover { background: var(--bg3); }
+.btn.active { background: rgba(55,138,221,.15); color: var(--ghost2); border-color: rgba(55,138,221,.3); }
+.prog-bar { height: 2px; background: var(--bg3); border-radius: 1px; margin-bottom: 16px; overflow: hidden; }
+.prog-fill { height: 100%; background: linear-gradient(90deg, var(--ghost), var(--rr)); border-radius: 1px; transition: width .1s; }
+
+@media(max-width:600px){
+  .summary,.phase-grid{grid-template-columns:1fr 1fr;}
+  .phase-grid .pcard:last-child{grid-column:1/-1;}
+}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Ghost Balancer v1.0 &nbsp;vs&nbsp; Round Robin</h1>
+  <p>Benchmark · 150,000 ticks · 3 regiones · Latencia & Consumo energético</p>
+  <div class="legend">
+    <div class="leg"><div class="leg-dot" style="background:var(--ghost)"></div>Ghost Balancer</div>
+    <div class="leg"><div class="leg-dot" style="background:var(--rr)"></div>Round Robin</div>
+  </div>
+</div>
+
+<div class="prog-bar"><div class="prog-fill" id="prog" style="width:0%"></div></div>
+
+<div class="controls">
+  <button class="btn active" id="btn-play" onclick="togglePlay()">⏸ Pausar</button>
+  <button class="btn" onclick="resetSim()">↺ Reiniciar</button>
+  <span style="font-size:11px;color:var(--muted);align-self:center">Vel:</span>
+  <button class="btn" id="sp50" onclick="setSpeed(50)">×50</button>
+  <button class="btn active" id="sp200" onclick="setSpeed(200)">×200</button>
+  <button class="btn" id="sp500" onclick="setSpeed(500)">×500</button>
+</div>
+
+<!-- Summary cards -->
+<div class="section-title">Resumen global</div>
+<div class="summary">
+  <div class="scard">
+    <div class="scard-label">Latencia promedio</div>
+    <div class="scard-row"><span class="scard-name" style="color:var(--ghost2)">Ghost</span><span class="scard-val" id="sv-ghost-lat">—</span></div>
+    <div class="scard-row"><span class="scard-name" style="color:var(--rr2)">RR</span><span class="scard-val" id="sv-rr-lat">—</span></div>
+    <div id="delta-lat" class="scard-delta neutral">calculando...</div>
+  </div>
+  <div class="scard">
+    <div class="scard-label">Consumo promedio (mW/req)</div>
+    <div class="scard-row"><span class="scard-name" style="color:var(--ghost2)">Ghost</span><span class="scard-val" id="sv-ghost-nrg">—</span></div>
+    <div class="scard-row"><span class="scard-name" style="color:var(--rr2)">RR</span><span class="scard-val" id="sv-rr-nrg">—</span></div>
+    <div id="delta-nrg" class="scard-delta neutral">calculando...</div>
+  </div>
+  <div class="scard">
+    <div class="scard-label">Tasa de éxito</div>
+    <div class="scard-row"><span class="scard-name" style="color:var(--ghost2)">Ghost</span><span class="scard-val" id="sv-ghost-ok">—</span></div>
+    <div class="scard-row"><span class="scard-name" style="color:var(--rr2)">RR</span><span class="scard-val" id="sv-rr-ok">—</span></div>
+    <div id="delta-ok" class="scard-delta neutral">calculando...</div>
+  </div>
+</div>
+
+<!-- Phase breakdown -->
+<div class="section-title">Comportamiento por fase</div>
+<div class="phase-grid">
+  <div class="pcard">
+    <div class="pcard-title ph1">● Fase 1 — Normal (0–50k)</div>
+    <div class="metric-row"><span class="metric-label">Latencia</span><span class="metric-vals"><span class="mv ghost" id="p1-ghost-lat">—</span><span class="mv rr" id="p1-rr-lat">—</span></span></div>
+    <div class="metric-row"><span class="metric-label">Energía</span><span class="metric-vals"><span class="mv ghost" id="p1-ghost-nrg">—</span><span class="mv rr" id="p1-rr-nrg">—</span></span></div>
+    <div class="metric-row"><span class="metric-label">Éxito</span><span class="metric-vals"><span class="mv ghost" id="p1-ghost-ok">—</span><span class="mv rr" id="p1-rr-ok">—</span></span></div>
+  </div>
+  <div class="pcard">
+    <div class="pcard-title ph2">⚠ Fase 2 — Crisis (50–100k)</div>
+    <div class="metric-row"><span class="metric-label">Latencia</span><span class="metric-vals"><span class="mv ghost" id="p2-ghost-lat">—</span><span class="mv rr" id="p2-rr-lat">—</span></span></div>
+    <div class="metric-row"><span class="metric-label">Energía</span><span class="metric-vals"><span class="mv ghost" id="p2-ghost-nrg">—</span><span class="mv rr" id="p2-rr-nrg">—</span></span></div>
+    <div class="metric-row"><span class="metric-label">Éxito</span><span class="metric-vals"><span class="mv ghost" id="p2-ghost-ok">—</span><span class="mv rr" id="p2-rr-ok">—</span></span></div>
+  </div>
+  <div class="pcard">
+    <div class="pcard-title ph3">✓ Fase 3 — Recovery (100–150k)</div>
+    <div class="metric-row"><span class="metric-label">Latencia</span><span class="metric-vals"><span class="mv ghost" id="p3-ghost-lat">—</span><span class="mv rr" id="p3-rr-lat">—</span></span></div>
+    <div class="metric-row"><span class="metric-label">Energía</span><span class="metric-vals"><span class="mv ghost" id="p3-ghost-nrg">—</span><span class="mv rr" id="p3-rr-nrg">—</span></span></div>
+    <div class="metric-row"><span class="metric-label">Éxito</span><span class="metric-vals"><span class="mv ghost" id="p3-ghost-ok">—</span><span class="mv rr" id="p3-rr-ok">—</span></span></div>
+  </div>
+</div>
+
+<!-- Live chart -->
+<div class="section-title">Latencia en tiempo real (muestras cada 100 ticks)</div>
+<div class="chart-wrap"><canvas id="latChart"></canvas></div>
+
+<div class="section-title">Consumo energético en tiempo real (mW/req)</div>
+<div class="chart-wrap"><canvas id="nrgChart"></canvas></div>
+
+<!-- Traffic bars -->
+<div class="section-title">Distribución de tráfico por región</div>
+<div class="bar-section" id="traffic-bars"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+const REGIONS = ["LATAM","USA","EUROPA"];
+const TOTAL = 150000;
+const SAMPLE = 100;
+const BASE_LAT = {LATAM:28,USA:18,EUROPA:22};
+const BASE_NRG = {LATAM:42,USA:35,EUROPA:38};
+const LAT_FAIL = 6.5, NRG_FAIL = 2.2, NRG_DEG = 1.4;
+
+let playing=true, speed=200, animId, tick=0;
+let ghost, rr;
+let chartLabels=[], chartGLat=[], chartRLat=[], chartGNrg=[], chartRNrg=[];
+let latChart, nrgChart;
+
+// Seeded RNG (mulberry32) for reproducibility
+function mulberry32(a){ return function(){ a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296; } }
+let rngG, rngR;
+
+function getProbs(t){ const p=t<50000?0.95:(t<100000?0.05:0.95); return {USA:0.99,EUROPA:0.95,LATAM:p}; }
+function getPhase(t){ return t<50000?1:(t<100000?2:3); }
+
+function simRequest(region, is_ok, t, rng){
+  const jitter = 0.85 + rng()*0.30;
+  const probs = getProbs(t);
+  if(is_ok){
+    const deg = probs[region]<0.5;
+    return [BASE_LAT[region]*jitter, BASE_NRG[region]*(deg?NRG_DEG:1.0)*jitter];
+  }
+  return [BASE_LAT[region]*LAT_FAIL*jitter, BASE_NRG[region]*NRG_FAIL*jitter];
+}
+
+// Ghost Balancer state
+function makeGhost(){
+  return { registry:{LATAM:[],USA:[],EUROPA:[]}, tick:0,
+    stats:{LATAM:0,USA:0,EUROPA:0}, ok:{LATAM:0,USA:0,EUROPA:0},
+    lat_sum:0, nrg_sum:0, count:0,
+    phase_data:{1:{lat:0,nrg:0,ok:0,n:0},2:{lat:0,nrg:0,ok:0,n:0},3:{lat:0,nrg:0,ok:0,n:0}}
+  };
+}
+
+function ghostScore(g, region){
+  const now=g.tick, evs=g.registry[region];
+  if(!evs.length) return 1.0;
+  let lw=0,hw=0;
+  for(const e of evs){ const w=Math.exp(-0.2*(now-e.step)); if(e.type==="low") lw+=w; else hw+=w; }
+  return Math.max(0.1,Math.min(1.0,1/(1+Math.exp(lw-hw*2.5))));
+}
+
+function ghostRoute(g, rng){
+  const sc={},arr=REGIONS.map(r=>{sc[r]=ghostScore(g,r);return sc[r];});
+  const total=arr.reduce((a,b)=>a+b,0);
+  let pick=rng()*total,curr=0;
+  for(const r of REGIONS){curr+=sc[r];if(pick<=curr)return r;}
+  return REGIONS[0];
+}
+
+function ghostRecord(g, region, is_ok){
+  g.tick++;
+  const w=g.registry[region];
+  if(w.length>=30) w.shift();
+  w.push({step:g.tick,type:is_ok?"high":"low"});
+}
+
+// RR state
+function makeRR(){ return {idx:0, stats:{LATAM:0,USA:0,EUROPA:0}, ok:{LATAM:0,USA:0,EUROPA:0}, lat_sum:0,nrg_sum:0,count:0, phase_data:{1:{lat:0,nrg:0,ok:0,n:0},2:{lat:0,nrg:0,ok:0,n:0},3:{lat:0,nrg:0,ok:0,n:0}}}; }
+function rrRoute(r){ const reg=REGIONS[r.idx%3]; r.idx++; return reg; }
+
+function initSim(){
+  tick=0; playing=true;
+  rngG=mulberry32(42); rngR=mulberry32(42);
+  ghost=makeGhost(); rr=makeRR();
+  chartLabels=[]; chartGLat=[]; chartRLat=[]; chartGNrg=[]; chartRNrg=[];
+  if(latChart){ latChart.data.labels=[]; latChart.data.datasets.forEach(d=>d.data=[]); latChart.update("none"); }
+  if(nrgChart){ nrgChart.data.labels=[]; nrgChart.data.datasets.forEach(d=>d.data=[]); nrgChart.update("none"); }
+  buildTrafficBars();
+  document.getElementById("prog").style.width="0%";
+  resetCards();
+}
+
+function stepN(n){
+  for(let j=0;j<n;j++){
+    if(tick>=TOTAL){ playing=false; document.getElementById("btn-play").textContent="▶ Continuar"; document.getElementById("btn-play").classList.remove("active"); updateUI(true); return; }
+    const probs=getProbs(tick), phase=getPhase(tick);
+
+    // Ghost step
+    const gr=ghostRoute(ghost,rngG);
+    const gok=rngG()<probs[gr];
+    ghostRecord(ghost,gr,gok);
+    ghost.stats[gr]++; if(gok) ghost.ok[gr]++;
+    const [glat,gnrg]=simRequest(gr,gok,tick,rngG);
+    ghost.lat_sum+=glat; ghost.nrg_sum+=gnrg; ghost.count++;
+    const gpd=ghost.phase_data[phase]; gpd.lat+=glat; gpd.nrg+=gnrg; gpd.n++; if(gok) gpd.ok++;
+
+    // RR step
+    const rregion=rrRoute(rr);
+    const rok=rngR()<probs[rregion];
+    rr.stats[rregion]++; if(rok) rr.ok[rregion]++;
+    const [rlat,rnrg]=simRequest(rregion,rok,tick,rngR);
+    rr.lat_sum+=rlat; rr.nrg_sum+=rnrg; rr.count++;
+    const rpd=rr.phase_data[phase]; rpd.lat+=rlat; rpd.nrg+=rnrg; rpd.n++; if(rok) rpd.ok++;
+
+    tick++;
+    if(tick%SAMPLE===0) sampleCharts(glat,rlat,gnrg,rnrg);
+  }
+  document.getElementById("prog").style.width=(tick/TOTAL*100).toFixed(1)+"%";
+  updateUI(false);
+}
+
+let smoothGLat=null, smoothRLat=null, smoothGNrg=null, smoothRNrg=null;
+const SMOOTH=0.15;
+function sampleCharts(gl,rl,gn,rn){
+  smoothGLat = smoothGLat===null?gl:smoothGLat*(1-SMOOTH)+gl*SMOOTH;
+  smoothRLat = smoothRLat===null?rl:smoothRLat*(1-SMOOTH)+rl*SMOOTH;
+  smoothGNrg = smoothGNrg===null?gn:smoothGNrg*(1-SMOOTH)+gn*SMOOTH;
+  smoothRNrg = smoothRNrg===null?rn:smoothRNrg*(1-SMOOTH)+rn*SMOOTH;
+  const label=(tick/1000).toFixed(1)+"k";
+  chartLabels.push(label);
+  chartGLat.push(+smoothGLat.toFixed(1)); chartRLat.push(+smoothRLat.toFixed(1));
+  chartGNrg.push(+smoothGNrg.toFixed(1)); chartRNrg.push(+smoothRNrg.toFixed(1));
+  const WIN=400;
+  if(chartLabels.length>WIN){ chartLabels.shift(); chartGLat.shift(); chartRLat.shift(); chartGNrg.shift(); chartRNrg.shift(); }
+  if(latChart){ latChart.data.labels=chartLabels; latChart.data.datasets[0].data=chartGLat; latChart.data.datasets[1].data=chartRLat; latChart.update("none"); }
+  if(nrgChart){ nrgChart.data.labels=chartLabels; nrgChart.data.datasets[0].data=chartGNrg; nrgChart.data.datasets[1].data=chartRNrg; nrgChart.update("none"); }
+}
+
+function updateUI(final){
+  const gc=ghost.count||1, rc=rr.count||1;
+  const gAvgLat=(ghost.lat_sum/gc).toFixed(1), rAvgLat=(rr.lat_sum/rc).toFixed(1);
+  const gAvgNrg=(ghost.nrg_sum/gc).toFixed(1), rAvgNrg=(rr.nrg_sum/rc).toFixed(1);
+  const gTotalOk=Object.values(ghost.ok).reduce((a,b)=>a+b,0);
+  const rTotalOk=Object.values(rr.ok).reduce((a,b)=>a+b,0);
+  const gOk=(gTotalOk/gc*100).toFixed(1)+"%", rOk=(rTotalOk/rc*100).toFixed(1)+"%";
+
+  document.getElementById("sv-ghost-lat").textContent=gAvgLat+"ms";
+  document.getElementById("sv-rr-lat").textContent=rAvgLat+"ms";
+  document.getElementById("sv-ghost-nrg").textContent=gAvgNrg+"mW";
+  document.getElementById("sv-rr-nrg").textContent=rAvgNrg+"mW";
+  document.getElementById("sv-ghost-ok").textContent=gOk;
+  document.getElementById("sv-rr-ok").textContent=rOk;
+
+  const latDiff=(parseFloat(rAvgLat)-parseFloat(gAvgLat)).toFixed(1);
+  const nrgDiff=(parseFloat(rAvgNrg)-parseFloat(gAvgNrg)).toFixed(1);
+  const okDiff=(parseFloat(gOk)-parseFloat(rOk)).toFixed(1);
+
+  setDelta("delta-lat", latDiff, "ms", "mejor latencia","peor latencia");
+  setDelta("delta-nrg", nrgDiff, "mW","menor consumo","mayor consumo");
+  setDelta("delta-ok",  okDiff,  "pp", "más éxito","menos éxito");
+
+  for(let p=1;p<=3;p++){
+    const gpd=ghost.phase_data[p], rpd=rr.phase_data[p];
+    const gn=gpd.n||1, rn=rpd.n||1;
+    document.getElementById(`p${p}-ghost-lat`).textContent=(gpd.lat/gn).toFixed(1)+"ms";
+    document.getElementById(`p${p}-rr-lat`).textContent=(rpd.lat/rn).toFixed(1)+"ms";
+    document.getElementById(`p${p}-ghost-nrg`).textContent=(gpd.nrg/gn).toFixed(1)+"mW";
+    document.getElementById(`p${p}-rr-nrg`).textContent=(rpd.nrg/rn).toFixed(1)+"mW";
+    document.getElementById(`p${p}-ghost-ok`).textContent=(gpd.ok/gn*100).toFixed(1)+"%";
+    document.getElementById(`p${p}-rr-ok`).textContent=(rpd.ok/rn*100).toFixed(1)+"%";
+  }
+  updateTrafficBars();
+}
+
+function setDelta(id, val, unit, betterLabel, worseLabel){
+  const el=document.getElementById(id);
+  const n=parseFloat(val);
+  if(Math.abs(n)<0.05){ el.className="scard-delta neutral"; el.textContent="sin diferencia"; return; }
+  const ghostBetter = n>0;
+  el.className="scard-delta "+(ghostBetter?"better":"worse");
+  el.textContent=(ghostBetter?"▼ Ghost "+Math.abs(val)+unit+" "+betterLabel:"▲ RR "+Math.abs(val)+unit+" "+betterLabel.replace("mejor","menos").replace("menor","menos").replace("más","menos"));
+  if(!ghostBetter) el.textContent="▲ RR "+Math.abs(val)+unit;
+}
+
+function buildTrafficBars(){
+  const c=document.getElementById("traffic-bars");
+  c.innerHTML=REGIONS.map(r=>`
+    <div class="bar-group">
+      <div class="bar-label">${r}</div>
+      <div class="bar-pair">
+        <div class="bar-row">
+          <span class="bar-name ghost">Ghost</span>
+          <div class="bar-outer"><div class="bar-inner" id="tb-ghost-${r}" style="background:#378ADD;width:33%"><span class="bar-val" id="tv-ghost-${r}">33.3%</span></div></div>
+        </div>
+        <div class="bar-row">
+          <span class="bar-name rr">RR</span>
+          <div class="bar-outer"><div class="bar-inner" id="tb-rr-${r}" style="background:#7F77DD;width:33%"><span class="bar-val" id="tv-rr-${r}">33.3%</span></div></div>
+        </div>
+      </div>
+    </div>`).join("");
+}
+
+function updateTrafficBars(){
+  const gt=ghost.count||1, rt=rr.count||1;
+  for(const r of REGIONS){
+    const gp=(ghost.stats[r]/gt*100).toFixed(1);
+    const rp=(rr.stats[r]/rt*100).toFixed(1);
+    document.getElementById(`tb-ghost-${r}`).style.width=gp+"%";
+    document.getElementById(`tb-rr-${r}`).style.width=rp+"%";
+    document.getElementById(`tv-ghost-${r}`).textContent=gp+"%";
+    document.getElementById(`tv-rr-${r}`).textContent=rp+"%";
+  }
+}
+
+function resetCards(){
+  ["lat","nrg","ok"].forEach(m=>{
+    document.getElementById(`sv-ghost-${m}`).textContent="—";
+    document.getElementById(`sv-rr-${m}`).textContent="—";
+  });
+  for(let p=1;p<=3;p++) for(const m of["lat","nrg","ok"]) for(const who of["ghost","rr"])
+    document.getElementById(`p${p}-${who}-${m}`).textContent="—";
+  ["delta-lat","delta-nrg","delta-ok"].forEach(id=>{ const el=document.getElementById(id); el.className="scard-delta neutral"; el.textContent="calculando..."; });
+}
+
+function togglePlay(){ playing=!playing; const btn=document.getElementById("btn-play"); btn.textContent=playing?"⏸ Pausar":"▶ Continuar"; btn.classList.toggle("active",playing); if(playing&&tick<TOTAL) loop(); }
+function setSpeed(s){ speed=s; ["sp50","sp200","sp500"].forEach(id=>document.getElementById(id).classList.remove("active")); document.getElementById("sp"+s).classList.add("active"); }
+function resetSim(){ cancelAnimationFrame(animId); initSim(); playing=true; document.getElementById("btn-play").textContent="⏸ Pausar"; document.getElementById("btn-play").classList.add("active"); loop(); }
+function loop(){ if(!playing||tick>=TOTAL) return; stepN(speed); animId=requestAnimationFrame(loop); }
+
+const gridColor="rgba(255,255,255,0.05)", tickColor="#5a5855";
+const chartOpts = (yLabel)=>({
+  responsive:true,maintainAspectRatio:false,animation:false,
+  plugins:{legend:{display:false}},
+  scales:{
+    x:{ticks:{maxTicksLimit:8,color:tickColor,font:{size:9,family:"monospace"}},grid:{color:gridColor},border:{display:false}},
+    y:{ticks:{color:tickColor,font:{size:9,family:"monospace"}},grid:{color:gridColor},border:{display:false},title:{display:true,text:yLabel,color:tickColor,font:{size:9,family:"monospace"}}}
+  }
+});
+
+window.addEventListener("load",()=>{
+  latChart=new Chart(document.getElementById("latChart"),{type:"line",data:{labels:[],datasets:[
+    {label:"Ghost",data:[],borderColor:"#378ADD",backgroundColor:"rgba(55,138,221,.07)",borderWidth:1.5,pointRadius:0,tension:.4,fill:true},
+    {label:"RR",data:[],borderColor:"#7F77DD",backgroundColor:"rgba(127,119,221,.06)",borderWidth:1.5,pointRadius:0,tension:.4,fill:true}
+  ]},options:chartOpts("ms")});
+  nrgChart=new Chart(document.getElementById("nrgChart"),{type:"line",data:{labels:[],datasets:[
+    {label:"Ghost",data:[],borderColor:"#378ADD",backgroundColor:"rgba(55,138,221,.07)",borderWidth:1.5,pointRadius:0,tension:.4,fill:true},
+    {label:"RR",data:[],borderColor:"#7F77DD",backgroundColor:"rgba(127,119,221,.06)",borderWidth:1.5,pointRadius:0,tension:.4,fill:true}
+  ]},options:chartOpts("mW")});
+  initSim();
+  loop();
+});
+</script>
+</body>
+</html>
